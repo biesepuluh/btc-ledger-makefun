@@ -10,17 +10,23 @@
 // How it decides (see STRATEGY.md for the full description):
 //   - It mirrors the ledger itself (BTC balance, positions, pending fills) from the candle lines
 //     alone, in exact integer pBTC arithmetic, so its sizing and stops track the real account.
-//   - Entry: EMA12 above EMA32, close above EMA32, 16-candle momentum over +1%, and 24-candle
-//     return volatility under 0.8%; or a close above the previous 24 closes' high with the EMA
-//     trend up. Entries are 20% of holdings, scaled in by another 20% at +1% and +2.5% profit.
-//   - Exit: a 2.5% hard stop under the average entry fill, or a 5% trailing stop under the best
+//     An order whose fill step passes with no candle for its asset was rejected by the replay;
+//     the mirror clears such stale orders so its sizing matches the real account.
+//   - Entry: EMA12 above EMA32, close above EMA32, 12-candle momentum over +1.2%, and
+//     24-candle return volatility under 0.8%; or a close above the previous 24 closes' high
+//     with the EMA trend up and momentum over +0.5%. Entries start after 17 closes. Size is
+//     per asset (ETH 35%, SOL 30%, RAY 25%, anything else 30% of holdings), capped at 20%
+//     before step 48 while the window is young, and scaled in once by the same size at +1.5%
+//     profit. After a winning exit the asset's entry bar drops to 70% for 32 steps.
+//   - Exit: a 3% hard stop under the average entry fill, or a 5% trailing stop under the best
 //     close since entry, whichever is higher. No averaging down, no martingale.
-//   - Drawdown guard: past 3% equity drawdown it sells losing positions, caps winners' trailing
-//     stop at 2%, and only allows strong breakout entries; past 4.5% it sells everything. The
-//     guard relaxes again as equity recovers. After two losing exits the entry bar rises; after
-//     three, only strong breakouts may enter.
-//   - If no trade has filled by step 216 of 288, it takes one minimal 20% trade in the asset with
-//     the best 32-candle momentum, so the entry always carries a filled trade of its own.
+//   - Drawdown guard: past 2.5% equity drawdown it sells losing positions, caps winners'
+//     trailing stop at 2%, and only allows strong breakout entries; past 4% it sells
+//     everything. The guard relaxes again as equity recovers. After two losing exits the
+//     entry bar rises; after three, only strong breakouts may enter.
+//   - If no trade has filled by step 216 of 288, it takes one minimal 20% trade in the asset
+//     with the best 32-candle momentum, retrying on later steps until a fill lands, so the
+//     entry always carries a filled trade of its own even when candles go missing.
 //
 // Deterministic: no randomness, no clock, no network, no file reads. One file, no imports,
 // erasable TypeScript (Node 22 runs it as it is). Lines are split on "\n" alone; every line read
@@ -31,21 +37,29 @@ const QTY_PER_UNIT = 10n ** 12n;
 const START_PBTC = 10n ** 12n;
 const ENTRY_CUTOFF = 276; // of 288 steps: no new entries in the last 12 steps
 const SNIPER_STEP = 216;
-const SIZE_PCT = 20;
+const SNIPER_SIZE = 20;
 const MAX_POSITIONS = 3;
 const COOLDOWN = 4;
 const EMA_FAST = 12;
 const EMA_SLOW = 32;
-const MOM_LOOK = 16;
-const MOM_MIN = 0.01;
+const MOM_LOOK = 12;
+const MOM_MIN = 0.012;
 const BREAKOUT_LOOK = 24;
 const VOL_CAP = 0.008;
-const STOP = 0.025;
+const VOL_LOOK = 24;
+const WARMUP = 17; // closes needed before entries (volatility uses the returns available)
+const STOP = 0.03;
 const TRAIL = 0.05;
-const ADD_AT = [0.01, 0.025];
+const ADD_AT = [0.015];
 const DD_TIER = 0.02; // past this drawdown the entry bar rises
-const DD_GUARD = 0.03; // past this: sell losers, breakout-only entries
-const DD_GUARD2 = 0.045; // past this: sell everything
+const DD_GUARD = 0.025; // past this: sell losers, breakout-only entries
+const DD_GUARD2 = 0.04; // past this: sell everything
+const EARLY_CAP_UNTIL = 48; // entries before this step are capped at EARLY_CAP_SIZE
+const EARLY_CAP_SIZE = 20;
+const REENTRY_CUT = 0.7; // entry-bar multiplier after a winning exit
+const REENTRY_WINDOW = 32; // steps the cut lasts
+
+const sizeOf = (asset: string): number => (asset === 'ETH' ? 35 : asset === 'SOL' ? 30 : asset === 'RAY' ? 25 : 30);
 
 const value = (qty: bigint, price: bigint): bigint => (qty * price) / QTY_PER_UNIT;
 const afterFee = (x: bigint): bigint => (x * 9970n) / 10000n;
@@ -60,6 +74,7 @@ interface AssetState {
   adds: number;
   pending: { side: 'buy' | 'sell'; amount: bigint; t: number } | null;
   lastExitStep: number;
+  lastExitWin: boolean;
   latestClose: bigint;
   lossStreak: number;
   entrySpend: bigint; // pBTC spent on the open position
@@ -73,7 +88,6 @@ let firstT = -1;
 let equityPeak = 1;
 let filledTrades = 0;
 let losingExits = 0;
-let sniperDone = false;
 const kFast = 2 / (EMA_FAST + 1);
 const kSlow = 2 / (EMA_SLOW + 1);
 
@@ -82,7 +96,7 @@ function stateOf(asset: string): AssetState {
   if (s === undefined) {
     s = {
       closes: [], emaFast: 0, emaSlow: 0, qty: 0n, entryPrice: 0n, peakClose: 0,
-      adds: 0, pending: null, lastExitStep: -1000, latestClose: 0n,
+      adds: 0, pending: null, lastExitStep: -1000, lastExitWin: false, latestClose: 0n,
       lossStreak: 0, entrySpend: 0n, exitProceeds: 0n,
     };
     assets.set(asset, s);
@@ -125,6 +139,12 @@ function decide(line: string): string {
   if (firstT === -1) firstT = tt;
   step = Math.round((tt - firstT) / STEP_MS);
 
+  // An order whose fill step has passed with no line for its asset was rejected by the replay
+  // (no candle at the next step); clear it so the mirror's sizing tracks the real account.
+  for (const x of assets.values()) {
+    if (x !== s && x.pending !== null && x.pending.t + STEP_MS < tt) x.pending = null;
+  }
+
   // An order decided on this asset's previous line filled at this candle's open only when this is
   // the very next step; a later line means the order was rejected (no candle at the next step).
   if (s.pending !== null) {
@@ -155,6 +175,7 @@ function decide(line: string): string {
         if (s.qty === 0n) {
           s.entryPrice = 0n;
           s.lastExitStep = step;
+          s.lastExitWin = s.exitProceeds >= s.entrySpend;
           if (s.exitProceeds < s.entrySpend) {
             s.lossStreak += 1;
             losingExits += 1;
@@ -196,13 +217,13 @@ function decide(line: string): string {
     return '{"action":"sell","pct":100}';
   };
 
-  const tryBuy = (): string => {
-    const spend = (E * BigInt(SIZE_PCT)) / 100n;
+  const tryBuy = (pct: number): string => {
+    const spend = (E * BigInt(pct)) / 100n;
     let waiting = 0n;
     for (const x of assets.values()) if (x.pending?.side === 'buy') waiting += x.pending.amount;
     if (spend === 0n || spend > btc - waiting) return HOLD;
     s.pending = { side: 'buy', amount: spend, t: tt };
-    return `{"action":"buy","pct":${SIZE_PCT}}`;
+    return `{"action":"buy","pct":${pct}}`;
   };
 
   // Drawdown guard: past the first threshold, losers are sold at once; winners stay with a
@@ -221,7 +242,7 @@ function decide(line: string): string {
     const stopPrice = Math.max(entryF * (1 - STOP), s.peakClose * (1 - trail));
     if (closeF <= stopPrice) return trySell();
     if (s.adds < ADD_AT.length && profit >= ADD_AT[s.adds]! && s.emaFast > s.emaSlow && step < ENTRY_CUTOFF) {
-      const r = tryBuy();
+      const r = tryBuy(sizeOf(asset));
       if (r !== HOLD) s.adds += 1;
       return r;
     }
@@ -230,9 +251,14 @@ function decide(line: string): string {
 
   // Entries.
   if (step >= ENTRY_CUTOFF) return HOLD;
-  if (!sniperDone && filledTrades === 0 && step >= SNIPER_STEP && n > 33) {
+  if (filledTrades === 0 && step >= SNIPER_STEP && n > 33) {
     // One minimal trade so the entry carries a filled trade of its own: the asset with the
-    // best 32-candle momentum, bought at the standard 20% size and managed by the same exits.
+    // best 32-candle momentum, bought at 20% and managed by the same exits. The attempt
+    // repeats on later steps until a fill lands (a missing next candle rejects the order),
+    // but never while another buy is already waiting to fill.
+    let anyPendingBuy = false;
+    for (const x of assets.values()) if (x.pending?.side === 'buy') anyPendingBuy = true;
+    if (anyPendingBuy) return HOLD;
     const mom32 = closeF / s.closes[n - 33]! - 1;
     let best = true;
     for (const [a2, x] of assets) {
@@ -240,25 +266,23 @@ function decide(line: string): string {
       const m2 = x.closes[x.closes.length - 1]! / x.closes[x.closes.length - 33]! - 1;
       if (m2 > mom32) best = false;
     }
-    if (best) {
-      const r = tryBuy();
-      if (r !== HOLD) sniperDone = true;
-      return r;
-    }
+    if (best) return tryBuy(SNIPER_SIZE);
     return HOLD;
   }
   if (step - s.lastExitStep <= COOLDOWN) return HOLD;
   let openCount = 0;
   for (const x of assets.values()) if (x.qty > 0n) openCount += 1;
   if (openCount >= MAX_POSITIONS) return HOLD;
-  if (n <= Math.max(MOM_LOOK, 24)) return HOLD;
+  if (n < WARMUP) return HOLD;
 
   const mom = closeF / s.closes[n - 1 - MOM_LOOK]! - 1;
   const bar = (base: number): number => {
-    let b = base;
-    if (s.lossStreak >= 2) b *= 1.6;
-    if (dd > DD_TIER) b *= 1.8;
-    if (losingExits >= 2) b *= 1.8;
+    let mult = 1;
+    if (s.lossStreak >= 2) mult *= 1.6;
+    if (dd > DD_TIER) mult *= 1.8;
+    if (losingExits >= 2) mult *= 1.8;
+    let b = base * mult;
+    if (s.lastExitWin && step - s.lastExitStep <= REENTRY_WINDOW) b *= REENTRY_CUT;
     return b;
   };
   const breakoutOnly = losingExits >= 3 || guardLevel >= 1;
@@ -272,19 +296,24 @@ function decide(line: string): string {
   }
   if (!signal) return HOLD;
 
-  // Volatility filter: skip entries when the last 24 closes are disorderly.
-  let mean = 0;
-  const rets: number[] = [];
-  for (let i = n - 24; i < n; i++) {
-    const r = Math.log(s.closes[i]! / s.closes[i - 1]!);
-    rets.push(r);
-    mean += r;
+  // Volatility filter: skip entries when the recent closes are disorderly. Early in the
+  // window fewer than 24 returns exist; the filter then uses the returns available.
+  const look = Math.min(VOL_LOOK, n - 1);
+  if (look >= 4) {
+    let mean = 0;
+    const rets: number[] = [];
+    for (let i = n - look; i < n; i++) {
+      const r = Math.log(s.closes[i]! / s.closes[i - 1]!);
+      rets.push(r);
+      mean += r;
+    }
+    mean /= rets.length;
+    const sd = Math.sqrt(rets.reduce((x, y) => x + (y - mean) ** 2, 0) / rets.length);
+    if (sd > VOL_CAP) return HOLD;
   }
-  mean /= rets.length;
-  const sd = Math.sqrt(rets.reduce((x, y) => x + (y - mean) ** 2, 0) / rets.length);
-  if (sd > VOL_CAP) return HOLD;
 
-  return tryBuy();
+  const entrySize = step < EARLY_CAP_UNTIL ? Math.min(sizeOf(asset), EARLY_CAP_SIZE) : sizeOf(asset);
+  return tryBuy(entrySize);
 }
 
 /**

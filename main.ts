@@ -18,10 +18,10 @@
 //     per asset (ETH 35%, SOL 30%, RAY 25%, anything else 30% of holdings), capped at 20%
 //     before step 48 while the window is young, and scaled in once by the same size at +1.5%
 //     profit. After a winning exit the asset's entry bar drops to 70% for 32 steps.
-//   - Exit: a 3% hard stop under the average entry fill, or a 5% trailing stop under the best
-//     close since entry, whichever is higher. No averaging down, no martingale.
-//   - Drawdown guard: past 2.5% equity drawdown it sells losing positions, caps winners'
-//     trailing stop at 2%, and only allows strong breakout entries; past 4% it sells
+//   - Exit: a 1.5% hard stop under the average entry fill, or a 5% trailing stop under the
+//     best close since entry, whichever is higher. No averaging down, no martingale.
+//   - Drawdown guard: past 1.8% equity drawdown it sells losing positions, caps winners'
+//     trailing stop at 2%, and only allows strong breakout entries; past 3.3% it sells
 //     everything. The guard relaxes again as equity recovers. After two losing exits the
 //     entry bar rises; after three, only strong breakouts may enter.
 //   - If no trade has filled by step 216 of 288, it takes one minimal 20% trade in the asset
@@ -48,12 +48,12 @@ const BREAKOUT_LOOK = 24;
 const VOL_CAP = 0.008;
 const VOL_LOOK = 24;
 const WARMUP = 17; // closes needed before entries (volatility uses the returns available)
-const STOP = 0.03;
+const STOP = 0.015;
 const TRAIL = 0.05;
 const ADD_AT = [0.015];
 const DD_TIER = 0.02; // past this drawdown the entry bar rises
-const DD_GUARD = 0.025; // past this: sell losers, breakout-only entries
-const DD_GUARD2 = 0.04; // past this: sell everything
+const DD_GUARD = 0.018; // past this: sell losers, breakout-only entries
+const DD_GUARD2 = 0.033; // past this: sell everything
 const EARLY_CAP_UNTIL = 48; // entries before this step are capped at EARLY_CAP_SIZE
 const EARLY_CAP_SIZE = 20;
 const REENTRY_CUT = 0.7; // entry-bar multiplier after a winning exit

@@ -1,36 +1,40 @@
-// BTC Ledger bot: drawdown-first trend following on BTC-quoted 15-minute candles.
+// BTC Ledger bot v4: drawdown-first trend trading on BTC-quoted 15-minute candles.
 //
-// Protocol (agent-fun/btc-ledger/v1): one JSON candle line in on stdin, exactly one JSON decision
-// line out on stdout, in lockstep. Prices are pBTC (10^-12 BTC) per whole unit. A buy/sell of N
-// moves N% of total holdings, fills at the asset's next open with a 0.3% fee, and every position
-// left at the end is sold at its latest close with the same fee. The score is the final BTC times
-// one minus the worst drawdown of the equity curve, so this bot is built around one idea: take
-// confirmed trends with real size, and keep the equity curve's worst dip shallow.
+// Wire protocol (agent-fun/btc-ledger/v1): the replay sends one JSON candle per line on
+// stdin and expects exactly one JSON decision per line on stdout, in lockstep. Prices are
+// pBTC (10^-12 BTC) per whole unit. Buying or selling N moves N% of total holdings, fills
+// at the asset's next open minus a 0.3% fee, and anything still open at the end is sold at
+// its last close with the same fee. The score is the final BTC balance multiplied by one
+// minus the worst drawdown of the equity curve, so every rule below serves two goals at
+// once: ride trends that are actually confirmed, and never let the equity curve dip far.
 //
-// How it decides (see STRATEGY.md for the full description):
-//   - It mirrors the ledger itself (BTC balance, positions, pending fills) from the candle lines
-//     alone, in exact integer pBTC arithmetic, so its sizing and stops track the real account.
-//     An order whose fill step passes with no candle for its asset was rejected by the replay;
-//     the mirror clears such stale orders so its sizing matches the real account.
-//   - Entry: EMA12 above EMA32, close above EMA32, 12-candle momentum over +1.2%, and
-//     24-candle return volatility under 0.8%; or a close above the previous 24 closes' high
-//     with the EMA trend up and momentum over +0.5%. Entries start after 17 closes. Size is
-//     per asset (ETH 35%, SOL 30%, RAY 25%, anything else 30% of holdings), capped at 20%
-//     before step 48 while the window is young, and scaled in once by the same size at +1.5%
-//     profit. After a winning exit the asset's entry bar drops to 70% for 32 steps.
-//   - Exit: a 1.5% hard stop under the average entry fill, or a 5% trailing stop under the
-//     best close since entry, whichever is higher. No averaging down, no martingale.
-//   - Drawdown guard: past 1.8% equity drawdown it sells losing positions, caps winners'
-//     trailing stop at 2%, and only allows strong breakout entries; past 3.3% it sells
-//     everything. The guard relaxes again as equity recovers. After two losing exits the
-//     entry bar rises; after three, only strong breakouts may enter.
-//   - If no trade has filled by step 216 of 288, it takes one minimal 20% trade in the asset
-//     with the best 32-candle momentum, retrying on later steps until a fill lands, so the
-//     entry always carries a filled trade of its own even when candles go missing.
+// How a decision is made (STRATEGY.md has the full rule set):
+//   - The bot rebuilds the ledger from the candle stream alone — BTC balance, positions,
+//     orders waiting to fill — using exact integer pBTC arithmetic, so its stops and sizes
+//     always refer to the real account. An order whose fill step goes by with no candle
+//     for its asset was rejected by the replay, and the mirror drops such stale orders.
+//   - Entries need EMA12 above EMA32, the close above EMA32, 12-candle momentum over
+//     +1.5%, and 24-candle return volatility under 0.8%; a close above the previous 24
+//     closes' high with the EMA trend up and momentum over +0.5% also qualifies. Entries
+//     start once 17 closes exist. Size is per asset (ETH 35%, SOL 30%, RAY 25%, anything
+//     else 30% of holdings), held to 20% before step 48 while the window is young and
+//     also held to 20% whenever equity drawdown is past 1%. A position that is up 2%
+//     scales in once with a further 25%. After a winning exit the asset's entry bar drops
+//     to 70% for 32 steps.
+//   - Exits: a 1.5% hard stop under the average entry fill, or a 5% trailing stop under
+//     the best close since entry, whichever sits higher. No averaging down.
+//   - Drawdown guard: past 1.8% equity drawdown, losing positions are sold, winners'
+//     trailing stops tighten to 2%, and only strong breakouts may enter; past 3.3%,
+//     everything is sold. The guard eases off again as equity recovers. Losing exits also
+//     raise the entry bar, and after three of them only strong breakouts may enter.
+//   - If nothing has filled by step 216 of 288, the bot takes one 20% trade in the asset
+//     with the best 32-candle momentum and keeps retrying on later steps until a fill
+//     lands, so the entry always contains a filled trade of its own even if candles go
+//     missing.
 //
-// Deterministic: no randomness, no clock, no network, no file reads. One file, no imports,
-// erasable TypeScript (Node 22 runs it as it is). Lines are split on "\n" alone; every line read
-// is answered, a line it cannot read with a hold.
+// The bot is deterministic: no randomness, no clock, no network, no file reads. One file,
+// no imports, erasable TypeScript that Node 22 runs as-is. Input lines are split on "\n"
+// alone and every line gets an answer; a line that cannot be read gets a hold.
 
 const STEP_MS = 15 * 60_000;
 const QTY_PER_UNIT = 10n ** 12n;
@@ -43,15 +47,18 @@ const COOLDOWN = 4;
 const EMA_FAST = 12;
 const EMA_SLOW = 32;
 const MOM_LOOK = 12;
-const MOM_MIN = 0.012;
+const MOM_MIN = 0.015;
 const BREAKOUT_LOOK = 24;
 const VOL_CAP = 0.008;
 const VOL_LOOK = 24;
 const WARMUP = 17; // closes needed before entries (volatility uses the returns available)
 const STOP = 0.015;
 const TRAIL = 0.05;
-const ADD_AT = [0.015];
+const ADD_AT = [0.02]; // scale in once at +2% profit
+const ADD_SIZE = 25; // scale-in size, % of holdings
 const DD_TIER = 0.02; // past this drawdown the entry bar rises
+const DD_SIZE_CAP_AT = 0.01; // past this drawdown entry size is capped at DD_SIZE_CAP
+const DD_SIZE_CAP = 20;
 const DD_GUARD = 0.018; // past this: sell losers, breakout-only entries
 const DD_GUARD2 = 0.033; // past this: sell everything
 const EARLY_CAP_UNTIL = 48; // entries before this step are capped at EARLY_CAP_SIZE
@@ -242,7 +249,7 @@ function decide(line: string): string {
     const stopPrice = Math.max(entryF * (1 - STOP), s.peakClose * (1 - trail));
     if (closeF <= stopPrice) return trySell();
     if (s.adds < ADD_AT.length && profit >= ADD_AT[s.adds]! && s.emaFast > s.emaSlow && step < ENTRY_CUTOFF) {
-      const r = tryBuy(sizeOf(asset));
+      const r = tryBuy(ADD_SIZE);
       if (r !== HOLD) s.adds += 1;
       return r;
     }
@@ -312,7 +319,10 @@ function decide(line: string): string {
     if (sd > VOL_CAP) return HOLD;
   }
 
-  const entrySize = step < EARLY_CAP_UNTIL ? Math.min(sizeOf(asset), EARLY_CAP_SIZE) : sizeOf(asset);
+  let entrySize = step < EARLY_CAP_UNTIL ? Math.min(sizeOf(asset), EARLY_CAP_SIZE) : sizeOf(asset);
+  // Tiered guard sizing: once equity is more than 1% under its peak, new entries shrink to
+  // 20% of holdings, so recovery trades risk less before the hard guard thresholds bite.
+  if (dd > DD_SIZE_CAP_AT) entrySize = Math.min(entrySize, DD_SIZE_CAP);
   return tryBuy(entrySize);
 }
 

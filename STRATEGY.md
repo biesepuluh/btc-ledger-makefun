@@ -34,7 +34,7 @@ Per asset, on its candle close, when flat in that asset, from 17 closes onward:
 
 ## Exits
 
-- Hard stop: close at or below 3% under the average entry fill price.
+- Hard stop: close at or below 1.5% under the average entry fill price.
 - Trailing stop: close at or below 5% under the best close since entry.
 - Whichever stop is higher triggers a full exit (sell 100). There is no averaging down and
   no martingale; a stopped-out asset must re-qualify through the entry rules.
@@ -44,9 +44,9 @@ Per asset, on its candle close, when flat in that asset, from 17 closes onward:
 Equity drawdown is measured from the bot's own equity peak:
 
 - Past 2%: the momentum bar for entries rises by 80%.
-- Past 2.5%: losing positions are sold at once, winners keep a trailing stop capped at 2%,
+- Past 1.8%: losing positions are sold at once, winners keep a trailing stop capped at 2%,
   and new entries need a breakout with 12-candle momentum above +2%.
-- Past 4%: everything is sold, and new entries need a breakout above +3%.
+- Past 3.3%: everything is sold, and new entries need a breakout above +3%.
 
 The guard relaxes as equity recovers. Separately, after two losing exits the entry bar rises
 by 80%, and after three losing exits only strong breakouts may enter; two consecutive losing
@@ -66,11 +66,17 @@ The bot was backtested with the kit's own ledger engine on the practice window
 (2026-12-01 to 2026-12-04) and on synthetic regime suites (labelled synthetic: correlated
 random-walk, mean-reverting and autocorrelated-trend series calibrated to the practice
 window's volatility, plus high/low-volatility, jump, flat, V-shaped, grind and whipsaw
-variants). Practice window: score 1.0517 (final BTC 1.0709, worst drawdown 1.80%, 3 trades),
-against 1.0000 for holding and 0.6209 for the kit's candle-momentum baseline. Against the
-previous version of this bot (practice score 1.0356), the median synthetic score improves in
-every regime tested, and the median worst drawdown improves in most. The chosen parameters
-sit on a flat sensitivity plateau: perturbing any single parameter by about 20% leaves the
-practice score within a few thousandths of 1.0517 (one exception, the early-cap step, is a
-discrete path effect on that single window; its synthetic medians stay flat) and keeps the
-synthetic regime medians above the previous version's.
+variants). Practice window: score 1.0491 (final BTC 1.0664, worst drawdown 1.63%, 5 trades),
+against 1.0000 for holding and 0.6209 for the kit's candle-momentum baseline.
+
+This version tightens the drawdown guard (1.8%/3.3%, from 2.5%/4%) and the hard stop (1.5%,
+from 3%) relative to the previously submitted version (practice score 1.0517). The change was
+chosen on robustness evidence, not on the practice score: across 16 synthetic regimes it
+improves the worst-regime median score and the drawdown tail on a fresh 300-seed holdout set
+that played no part in tuning (worst-regime median 0.9480 to 0.9596, mean p90 worst
+drawdown 3.44% to 2.95%, median paired score difference +0.0097 with the mean score
+unchanged to slightly higher). The known cost is upside truncation in strong rising regimes:
+the guard occasionally sells or sits out part of a recovery, so in up/trend/crash-recover
+regimes the mean score runs about 0.02 below the previous version while the medians stay
+close. Single-parameter perturbations of about 20% around the chosen guard and stop keep
+the synthetic robustness metrics on the same plateau.

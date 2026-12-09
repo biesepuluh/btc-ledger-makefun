@@ -95,3 +95,61 @@ partial trims, volatility-scaled stops, breakout size boosts, rank/market gates 
 the shipped bar, confirmation delays, guard thresholds at 2–2.2% (practice whipsaw),
 probe re-entries during guard lockout (fixes V-shaped tails but gives back more in
 down/range/chop regimes), and looser guards at 3.5–4%.
+
+## Robustness pass v3 (2026-12-09, candidate — not yet submitted)
+
+A second local search (dev harness in `../btc-ledger-dev/`: `v3-lib3.ts`, `strategy3.ts`
+verified decision-identical to the shipped bot before the search, `v3-search1..4.ts`,
+`v3-final.ts`) looked for a variant that improves robustness evidence — holdout seeds and
+synthetic regimes — rather than the practice score. Tuning used synthetic seeds 1..300
+(16 regimes: the 8 original plus the 8 extra), candidate selection used a separate
+2001..2300 seed set, and the final comparison used a fresh 5001..5300 set untouched until
+the end. A variant counted as an improvement only with a higher worst-regime median and no
+worse drawdown tail on the fresh set.
+
+Baseline reproduced first: the shipped bot scores 1.051680 on practice (final BTC 1.070937,
+worst drawdown 1.798%, 3 trades); on the fresh synthetic set its worst-regime median is
+0.9480 (down), median-of-medians 0.9687, mean score 0.9974, 29.9% of seeds above the 1.0
+hold score, mean median worst drawdown 2.81%, mean p90 worst drawdown 3.44%, worst p90
+4.35%, maximum drawdown 5.49%.
+
+What the search found: single-parameter changes around the shipped bot barely move the
+synthetic medians, except the drawdown-guard axis. Tightening the guard from 2.5%/4% to
+1.8%/3.3% and the hard stop from 3% to 1.5% lifts the adverse-regime medians (down, range,
+chop, bear-grind, whipsaw, pump-dump) by roughly +0.01 to +0.014 with 81-98% paired-seed
+win rates, at the cost of truncating part of the upside in strong rising regimes
+(up/trend/crash-recover means about 0.02 lower; medians close). Structural alternatives
+(drawdown-scaled sizing, loss halts, per-asset bans, volatility/momentum-scaled sizing,
+equity-high entry filters, late size caps) were tested and did not beat the guard+stop
+change. Even tighter guards (1.5-1.7%) scored marginally higher on synthetic medians but
+whipsawed the real practice path (practice score ~0.96), so 1.8% was kept.
+
+Fresh-holdout comparison (5001..5300, 300 seeds x 16 regimes, paired seeds):
+
+- Worst-regime median: 0.9480 (down) -> 0.9596 (chop), +0.0116.
+- Median paired score difference +0.0097; mean score 0.9974 -> 0.9982 (+0.0008).
+- Regimes with median improvement > 0.002: 13 of 16; worse: 1 (up, -0.0040 median,
+  -0.0205 mean — the upside-truncation cost).
+- Drawdown: mean median worst drawdown 2.81% -> 2.31%; mean p90 3.44% -> 2.95%; worst
+  regime p90 4.35% -> 3.73%; maximum 5.49% -> 5.23%.
+- Seeds beating the 1.0 hold score: 29.9% -> 26.7% (fewer big-upside paths clear 1.0;
+  the typical and adverse paths score higher). Every seed in both versions carries at
+  least one filled trade.
+- Practice: 1.051680 -> 1.049069 (final BTC 1.066427, worst drawdown 1.628%, 5 trades);
+  rolling 96/144-step practice windows median -0.003 vs the shipped bot, worst -0.024.
+- Sensitivity: +-20% perturbations of guard, stop, guard-2 offset, trail and momentum bar
+  keep the selection-set robustness metrics on the same plateau; the single practice path
+  is more sensitive (some neighbouring combinations whipsaw it to ~0.96), which is why the
+  guard was not tightened further.
+
+The shipped `main.ts` in this candidate differs from the submitted bot only in three
+constants (STOP 0.015, DD_GUARD 0.018, DD_GUARD2 0.033) plus their comments. It was run as
+a child process over the practice lines in lockstep and reproduces the dev backtest
+decision for decision (score 1.049069), is byte-identical across two runs, answers
+malformed lines with holds, and matches the dev strategy on a gapped-candle variant
+(missing candles, one empty step) with the sniper still landing a filled trade. The kit's
+own `grade-local` was also run: the docker driver is unavailable in this environment
+(`spawnSync docker ENOENT`), so the kit's process driver was used instead; it grades the
+candidate at score 1049069414137 pBTC (final BTC 1066427418206 pBTC, worst drawdown 16276
+millionths, 5 trades, 0 of 864 decisions rejected, minimum-trade bar met) with the L1
+regrade reproduced byte for byte — the same numbers as the dev backtest.

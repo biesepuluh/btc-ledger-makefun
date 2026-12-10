@@ -13,7 +13,7 @@ enters confirmed EMA/momentum trends and breakouts at per-asset sizes (ETH 35%, 
 RAY 25% of holdings, capped at 20% early in the window and whenever equity is more than 1%
 under its peak, scaling in once by 25% at +2% profit only while equity is within 0.5% of
 its peak), exits on a 1.5% hard stop or a 5% trailing stop, and runs a tiered drawdown
-guard (entry bar up past 1.5%, losers sold past 1.8%, everything sold past 3.3%) that
+guard (entry bar up past 1.2%, losers sold past 1.8%, everything sold past 3.3%) that
 restricts entries as equity drawdown deepens. See [STRATEGY.md](STRATEGY.md) for the full
 decision rules.
 

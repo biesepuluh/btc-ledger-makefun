@@ -1,4 +1,4 @@
-// BTC Ledger bot v5: drawdown-first trend trading on BTC-quoted 15-minute candles.
+// BTC Ledger bot v6: drawdown-first trend trading on BTC-quoted 15-minute candles.
 //
 // Wire protocol (agent-fun/btc-ledger/v1): the replay sends one JSON candle per line on
 // stdin and expects exactly one JSON decision per line on stdout, in lockstep. Prices are
@@ -14,17 +14,17 @@
 //     always refer to the real account. An order whose fill step goes by with no candle
 //     for its asset was rejected by the replay, and the mirror drops such stale orders.
 //   - Entries need EMA12 above EMA32, the close above EMA32, 12-candle momentum over
-//     +1.5%, and 24-candle return volatility under 0.8%; a close above the previous 24
+//     +1.7%, and 24-candle return volatility under 0.8%; a close above the previous 24
 //     closes' high with the EMA trend up and momentum over +0.8% also qualifies. Entries
 //     start once 17 closes exist. Size is per asset (ETH 35%, SOL 30%, RAY 25%, anything
 //     else 30% of holdings), held to 20% before step 48 while the window is young and
-//     also held to 20% whenever equity drawdown is past 1%. A position that is up 2%
+//     also held to 20% whenever equity drawdown is past 0.8%. A position that is up 2%
 //     scales in once with a further 25%, but only while equity sits within 0.5% of its
 //     peak, so risk is never added while the account is already underwater. After a
 //     winning exit the asset's entry bar drops to 70% for 32 steps.
 //   - Exits: a 1.5% hard stop under the average entry fill, or a 5% trailing stop under
 //     the best close since entry, whichever sits higher. No averaging down.
-//   - Drawdown guard: past 1.5% equity drawdown the momentum bar for entries rises by
+//   - Drawdown guard: past 1.2% equity drawdown the momentum bar for entries rises by
 //     80%, so caution starts before the hard guard; past 1.8%, losing positions are sold,
 //     winners' trailing stops tighten to 2%, and only strong breakouts may enter; past
 //     3.3%, everything is sold. The guard eases off again as equity recovers. Losing exits
@@ -49,7 +49,7 @@ const COOLDOWN = 4;
 const EMA_FAST = 12;
 const EMA_SLOW = 32;
 const MOM_LOOK = 12;
-const MOM_MIN = 0.015;
+const MOM_MIN = 0.017;
 const BREAKOUT_LOOK = 24;
 const VOL_CAP = 0.008;
 const VOL_LOOK = 24;
@@ -59,8 +59,8 @@ const TRAIL = 0.05;
 const ADD_AT = [0.02]; // scale in once at +2% profit
 const ADD_SIZE = 25; // scale-in size, % of holdings
 const ADD_MAX_DD = 0.005; // scale-ins only while equity is within 0.5% of its peak
-const DD_TIER = 0.015; // past this drawdown the entry bar rises
-const DD_SIZE_CAP_AT = 0.01; // past this drawdown entry size is capped at DD_SIZE_CAP
+const DD_TIER = 0.012; // past this drawdown the entry bar rises
+const DD_SIZE_CAP_AT = 0.008; // past this drawdown entry size is capped at DD_SIZE_CAP
 const DD_SIZE_CAP = 20;
 const DD_GUARD = 0.018; // past this: sell losers, breakout-only entries
 const DD_GUARD2 = 0.033; // past this: sell everything
@@ -323,7 +323,7 @@ function decide(line: string): string {
   }
 
   let entrySize = step < EARLY_CAP_UNTIL ? Math.min(sizeOf(asset), EARLY_CAP_SIZE) : sizeOf(asset);
-  // Tiered guard sizing: once equity is more than 1% under its peak, new entries shrink to
+  // Tiered guard sizing: once equity is more than 0.8% under its peak, new entries shrink to
   // 20% of holdings, so recovery trades risk less before the hard guard thresholds bite.
   if (dd > DD_SIZE_CAP_AT) entrySize = Math.min(entrySize, DD_SIZE_CAP);
   return tryBuy(entrySize);

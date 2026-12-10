@@ -18,14 +18,14 @@ replay's.
 
 Per asset, on its candle close, when flat in that asset, from 17 closes onward:
 
-- Trend entry: EMA12 above EMA32, close above EMA32, and 12-candle momentum above +1.5%.
+- Trend entry: EMA12 above EMA32, close above EMA32, and 12-candle momentum above +1.7%.
 - Breakout entry: close above the highest of the previous 24 closes, EMA12 above EMA32, and
   12-candle momentum above +0.8%.
 - Either way, the standard deviation of the recent log returns (the last 24, or as many as
   exist early in the window) must be at most 0.8%, so disorderly candles are skipped.
 - Size is per asset: 35% of total holdings for ETH, 30% for SOL, 25% for RAY (30% for any
   other asset), capped at 20% before step 48 while the window is young, and also capped at
-  20% whenever equity drawdown is past 1%, so recovery trades risk less before the hard
+  20% whenever equity drawdown is past 0.8%, so recovery trades risk less before the hard
   guard thresholds bite. While a position is open and the EMA trend stays up, it scales in
   once by 25% at +2% profit, but only while equity sits within 0.5% of its peak: risk is
   added only from strength, never while the account is already underwater (at most three
@@ -45,8 +45,8 @@ Per asset, on its candle close, when flat in that asset, from 17 closes onward:
 
 Equity drawdown is measured from the bot's own equity peak:
 
-- Past 1%: new entries are capped at 20% of holdings (tiered sizing, see Entries).
-- Past 1.5%: the momentum bar for entries rises by 80%, so caution starts before the hard
+- Past 0.8%: new entries are capped at 20% of holdings (tiered sizing, see Entries).
+- Past 1.2%: the momentum bar for entries rises by 80%, so caution starts before the hard
   guard thresholds below.
 - Past 1.8%: losing positions are sold at once, winners keep a trailing stop capped at 2%,
   and new entries need a breakout with 12-candle momentum above +2%.
@@ -90,3 +90,14 @@ Two stronger guard-tightening combinations improved drawdown further on the same
 are small and broad rather than concentrated; the known cost — some upside truncation in
 strong rising regimes (crash-recover and V-shaped means dip slightly) — is unchanged in
 character.
+
+The current version refines that submission in three places: the trend-entry momentum bar
+rises from +1.5% to +1.7%, the entry-bar tier bites at 1.2% equity drawdown instead of 1.5%,
+and the 20% entry-size cap bites at 0.8% drawdown instead of 1%. The same fixed gate decided
+adoption on a new fresh holdout (seeds 11001..11300, 16 regimes x 300, paired): worst-regime
+median 0.9634 to 0.9639 (range), mean 1.0002 to 1.0003, mean p90 worst drawdown 2.63% in both
+(2.6335% to 2.6328%), maximum drawdown 4.58% in both, regime medians better in 12 of 16, and
+the practice score is unchanged at 1.0454. The margins are small — this is a caution-tier
+retune, not a new strategy — and stronger guard-tightening combinations that improved the
+worst-regime median by about +0.003 and cut mean p90 drawdown to 2.48-2.51% were again
+rejected because their means fell slightly under the gate.

@@ -129,3 +129,44 @@ in lockstep and reproduces the dev backtest decision for decision (score 1.04536
 864 decisions rejected), is byte-identical across two runs, answers malformed lines with
 holds, and matches the dev strategy on synthetic regimes and on a gapped-candle variant
 with a filled trade still landing.
+
+## v6 robustness pass (2026-12-10, candidate — not yet submitted)
+
+A fourth local search (dev harness: `v6-screen.ts`, `v6-stage2.ts`, `v6-final.ts`,
+`v6-candidate-test.ts`) looked for a variant of the submitted v5 bot that improves
+robustness evidence rather than the practice score, under the same fixed gate as before:
+on a fresh holdout paired against v5, worst-regime median and mean both improve and mean
+p90 drawdown does not worsen (practice floor 1.04 kept as a secondary condition). Method:
+20 single-axis candidates around v5 screened on seeds 7001..7300, nine practice-safe
+combinations re-checked on 7001..7300 and selection seeds 2001..2300, adoption decided
+only on fresh seeds 11001..11300 (16 regimes x 300).
+
+Screening: the guard-tightening axis (guard 1.6%) again carried the strongest robustness
+signal (+0.00100), with breakeven floors and mid-drawdown trail caps improving drawdown
+but collapsing the practice score (1.0034 / 0.9991) and set aside. Stage 2's combined
+leader was guard 1.6% + smaller scale-in (robustness +0.00142/+0.00150); the caution-tier
+combination (tier 1.2%, momentum bar +1.7%, size cap at 0.8%) was the only finalist
+passing the gate shape on both screening sets, with smaller margins.
+
+Fresh-holdout comparison (11001..11300, 300 seeds x 16 regimes, paired seeds; v5
+worst-regime median 0.9634 range, mean 1.0002, mean p90 drawdown 2.63%, maximum 4.58%,
+27.7% of seeds above 1.0):
+
+- The screening leader (guard 1.6% + scale-in 20%) failed the gate on the mean:
+  worst-regime median 0.9634 -> 0.9664 (+0.0030), mean p90 drawdown 2.63% -> 2.48%,
+  maximum 4.58% -> 4.56%, but mean 1.0002 -> 1.0000 (-0.0002), the loss concentrated in
+  crash-recover and V-shaped upside. The other guard-1.6% combinations failed the same
+  way (means -0.0003 to -0.0005 with worst-regime medians +0.0029 to +0.0034).
+- The shipped combination (tier 1.2%, momentum bar +1.7%, size cap at 0.8% drawdown)
+  passed every gate condition, with thin margins: worst-regime median 0.9634 -> 0.9639
+  (+0.0005), mean 1.0002 -> 1.0003 (+0.0002), mean p90 drawdown 2.6335% -> 2.6328%,
+  maximum 4.58% in both, regime medians better in 12 of 16, seeds above 1.0: 27.5%
+  vs 27.7%. Most paired per-seed differences are exactly zero — the retune bites on a
+  minority of paths — so the gain is a small caution shift, not a step change.
+- Practice: unchanged at 1.045363 (final BTC 1.063654, worst drawdown 1.720%, 5 trades).
+
+The shipped `main.ts` differs from the v5 bot in three constants: `MOM_MIN`
+0.015 -> 0.017, `DD_TIER` 0.015 -> 0.012, `DD_SIZE_CAP_AT` 0.01 -> 0.008, plus their
+comments. Verification (child-process lockstep parity against the dev strategy,
+determinism, malformed lines, gapped candles, kit grade-local) is recorded with the
+candidate test output in the dev folder.

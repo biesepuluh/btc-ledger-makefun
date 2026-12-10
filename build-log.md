@@ -1,9 +1,10 @@
 # Build log
 
 Built by an AI coding agent (Muse) for the make.fun BTC Ledger bounty, 2026-12-08.
-This file records the v4 robustness pass of 2026-12-09; the earlier passes (initial build,
-the 2026-12-08 improvement pass, and the v3 guard-tightening pass) are recorded in the v3
-candidate's build log and are not repeated here.
+This file records the v4 robustness pass of 2026-12-09 and the v5 pass of 2026-12-10; the
+earlier passes (initial build, the 2026-12-08 improvement pass, and the v3
+guard-tightening pass) are recorded in the v3 candidate's build log and are not repeated
+here.
 
 ## What was built
 
@@ -85,3 +86,46 @@ with the L1 regrade reproduced byte for byte — the same numbers as the dev bac
 - Docker was unavailable in the build environment, so `grade-local --driver docker` was
   replaced by the process driver plus the equivalent local replay above (same engine
   code, same dataset conversion).
+
+## v5 robustness pass (2026-12-10, candidate — not yet submitted)
+
+A fourth local search (dev harness in `../btc-ledger-dev/`: `v5-search1.ts`,
+`v5-search2.ts`, `v5-final.ts`, `v5-candidate-test.ts`) looked for a drawdown-resilience
+variant of the v4 bot (practice 1.045559). Method fixed in advance, same shape as v4:
+28 single-axis candidates around v4 screened on tuning seeds 1..300 (16 regimes), the
+practice-safe leaders combined and re-checked on selection seeds 2001..2300, adoption
+decided only on a fresh holdout, seeds 9001..9300, under a fixed gate (worst-regime
+median improves, mean improves, mean p90 drawdown does not worsen).
+
+Stage 1 found most axes inert or practice-breaking: tighter stops (1.2-1.3%), guard 1.6%,
+breakeven floors, trail tiers and smaller sizes all collapsed the practice score to
+0.96-1.00 and were set aside. Four axes carried small consistent signal without touching
+the practice path: the entry-bar tier at 1.5% drawdown instead of 2% (robustness
++0.00044), scale-ins only near the equity peak (+0.00028, mean p90 drawdown 2.79% ->
+2.64%), guard 1.7% (+0.00025, practice 1.042077), and a higher breakout bar (+0.00007).
+Stage 2 combined them: the combined screening leader was tier+scale-in-gate+guard 1.7%+
+size-cap 0.8% (robustness +0.00134/+0.00112), with tier+scale-in-gate+breakout-bar 0.8%
+close behind (+0.00074/+0.00036) and the best mean behaviour of the group.
+
+Fresh-holdout comparison (9001..9300, 300 seeds x 16 regimes, paired seeds):
+
+- The screening leader failed the gate: worst-regime median 0.9621 -> 0.9647 and mean p90
+  drawdown 2.80% -> 2.59%, but the mean fell 0.9992 -> 0.9989. Guard 1.7% buys drawdown
+  with upside, and the gate refuses that trade. The same held for the guard-only variant
+  (mean 0.9988).
+- The shipped combination (tier 1.5%, scale-ins only within 0.5% of the equity peak,
+  breakout bar +0.8%) passed every gate condition: worst-regime median 0.9621 -> 0.9631
+  (range), mean 0.9992 -> 0.9995, regime medians better in 13 of 16, mean p90 drawdown
+  2.80% -> 2.65%, maximum drawdown 5.39% -> 5.07%, seeds beating 1.0: 28.0% vs 28.1%.
+  Two simpler variants (tier 1.2% + scale-in gate; tier 1.5% + scale-in gate) also
+  passed with thinner mean margins (+0.0001/+0.0002); the shipped one has the strongest
+  mean improvement of the passing set and the joint-best median drawdown.
+- Practice: 1.045559 -> 1.045363 (final BTC 1.063654, worst drawdown 1.720%, 5 trades).
+
+The shipped `main.ts` differs from the v4 bot in three places: `DD_TIER` 0.02 -> 0.015,
+the breakout bar 0.005 -> 0.008, and the scale-in gated on `dd < 0.005` (new
+`ADD_MAX_DD`), plus their comments. It was run as a child process over the practice lines
+in lockstep and reproduces the dev backtest decision for decision (score 1.045363, 0 of
+864 decisions rejected), is byte-identical across two runs, answers malformed lines with
+holds, and matches the dev strategy on synthetic regimes and on a gapped-candle variant
+with a filled trade still landing.

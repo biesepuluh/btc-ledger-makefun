@@ -1,4 +1,4 @@
-// BTC Ledger bot v4: drawdown-first trend trading on BTC-quoted 15-minute candles.
+// BTC Ledger bot v5: drawdown-first trend trading on BTC-quoted 15-minute candles.
 //
 // Wire protocol (agent-fun/btc-ledger/v1): the replay sends one JSON candle per line on
 // stdin and expects exactly one JSON decision per line on stdout, in lockstep. Prices are
@@ -15,18 +15,20 @@
 //     for its asset was rejected by the replay, and the mirror drops such stale orders.
 //   - Entries need EMA12 above EMA32, the close above EMA32, 12-candle momentum over
 //     +1.5%, and 24-candle return volatility under 0.8%; a close above the previous 24
-//     closes' high with the EMA trend up and momentum over +0.5% also qualifies. Entries
+//     closes' high with the EMA trend up and momentum over +0.8% also qualifies. Entries
 //     start once 17 closes exist. Size is per asset (ETH 35%, SOL 30%, RAY 25%, anything
 //     else 30% of holdings), held to 20% before step 48 while the window is young and
 //     also held to 20% whenever equity drawdown is past 1%. A position that is up 2%
-//     scales in once with a further 25%. After a winning exit the asset's entry bar drops
-//     to 70% for 32 steps.
+//     scales in once with a further 25%, but only while equity sits within 0.5% of its
+//     peak, so risk is never added while the account is already underwater. After a
+//     winning exit the asset's entry bar drops to 70% for 32 steps.
 //   - Exits: a 1.5% hard stop under the average entry fill, or a 5% trailing stop under
 //     the best close since entry, whichever sits higher. No averaging down.
-//   - Drawdown guard: past 1.8% equity drawdown, losing positions are sold, winners'
-//     trailing stops tighten to 2%, and only strong breakouts may enter; past 3.3%,
-//     everything is sold. The guard eases off again as equity recovers. Losing exits also
-//     raise the entry bar, and after three of them only strong breakouts may enter.
+//   - Drawdown guard: past 1.5% equity drawdown the momentum bar for entries rises by
+//     80%, so caution starts before the hard guard; past 1.8%, losing positions are sold,
+//     winners' trailing stops tighten to 2%, and only strong breakouts may enter; past
+//     3.3%, everything is sold. The guard eases off again as equity recovers. Losing exits
+//     also raise the entry bar, and after three of them only strong breakouts may enter.
 //   - If nothing has filled by step 216 of 288, the bot takes one 20% trade in the asset
 //     with the best 32-candle momentum and keeps retrying on later steps until a fill
 //     lands, so the entry always contains a filled trade of its own even if candles go
@@ -56,7 +58,8 @@ const STOP = 0.015;
 const TRAIL = 0.05;
 const ADD_AT = [0.02]; // scale in once at +2% profit
 const ADD_SIZE = 25; // scale-in size, % of holdings
-const DD_TIER = 0.02; // past this drawdown the entry bar rises
+const ADD_MAX_DD = 0.005; // scale-ins only while equity is within 0.5% of its peak
+const DD_TIER = 0.015; // past this drawdown the entry bar rises
 const DD_SIZE_CAP_AT = 0.01; // past this drawdown entry size is capped at DD_SIZE_CAP
 const DD_SIZE_CAP = 20;
 const DD_GUARD = 0.018; // past this: sell losers, breakout-only entries
@@ -248,7 +251,7 @@ function decide(line: string): string {
     if (guardLevel >= 1) trail = Math.min(trail, 0.02);
     const stopPrice = Math.max(entryF * (1 - STOP), s.peakClose * (1 - trail));
     if (closeF <= stopPrice) return trySell();
-    if (s.adds < ADD_AT.length && profit >= ADD_AT[s.adds]! && s.emaFast > s.emaSlow && step < ENTRY_CUTOFF) {
+    if (s.adds < ADD_AT.length && profit >= ADD_AT[s.adds]! && s.emaFast > s.emaSlow && step < ENTRY_CUTOFF && dd < ADD_MAX_DD) {
       const r = tryBuy(ADD_SIZE);
       if (r !== HOLD) s.adds += 1;
       return r;
@@ -293,7 +296,7 @@ function decide(line: string): string {
     return b;
   };
   const breakoutOnly = losingExits >= 3 || guardLevel >= 1;
-  const breakoutBar = guardLevel >= 2 ? 0.03 : breakoutOnly ? 0.02 : 0.005;
+  const breakoutBar = guardLevel >= 2 ? 0.03 : breakoutOnly ? 0.02 : 0.008;
 
   let signal = !breakoutOnly && s.emaFast > s.emaSlow && closeF > s.emaSlow && mom > bar(MOM_MIN);
   if (!signal && n > BREAKOUT_LOOK && s.emaFast > s.emaSlow) {

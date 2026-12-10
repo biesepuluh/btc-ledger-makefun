@@ -11,9 +11,11 @@ RAY against BTC on 15-minute BTC-quoted candles, and is scored on the BTC it fin
 times one minus its worst drawdown. It mirrors its own ledger in exact integer arithmetic,
 enters confirmed EMA/momentum trends and breakouts at per-asset sizes (ETH 35%, SOL 30%,
 RAY 25% of holdings, capped at 20% early in the window and whenever equity is more than 1%
-under its peak, scaling in once by 25% at +2% profit), exits on a 1.5% hard stop or a 5%
-trailing stop, and runs a tiered drawdown guard (1.8%/3.3%) that sells losers and restricts
-entries as equity drawdown deepens. See [STRATEGY.md](STRATEGY.md) for the full decision rules.
+under its peak, scaling in once by 25% at +2% profit only while equity is within 0.5% of
+its peak), exits on a 1.5% hard stop or a 5% trailing stop, and runs a tiered drawdown
+guard (entry bar up past 1.5%, losers sold past 1.8%, everything sold past 3.3%) that
+restricts entries as equity drawdown deepens. See [STRATEGY.md](STRATEGY.md) for the full
+decision rules.
 
 ## Run
 
@@ -23,5 +25,5 @@ node main.ts
 
 The bot speaks the `agent-fun/btc-ledger/v1` line protocol: one JSON candle per line on
 stdin, one JSON decision per line on stdout. It needs Node 22.18 or later, reads no files,
-opens no network, and is fully deterministic. On the kit's practice window it scores 1.0456
-(final BTC 1.0639, worst drawdown 1.72%, 5 trades).
+opens no network, and is fully deterministic. On the kit's practice window it scores 1.0454
+(final BTC 1.0637, worst drawdown 1.72%, 5 trades).

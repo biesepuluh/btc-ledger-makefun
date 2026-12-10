@@ -20,15 +20,16 @@ Per asset, on its candle close, when flat in that asset, from 17 closes onward:
 
 - Trend entry: EMA12 above EMA32, close above EMA32, and 12-candle momentum above +1.5%.
 - Breakout entry: close above the highest of the previous 24 closes, EMA12 above EMA32, and
-  12-candle momentum above +0.5%.
+  12-candle momentum above +0.8%.
 - Either way, the standard deviation of the recent log returns (the last 24, or as many as
   exist early in the window) must be at most 0.8%, so disorderly candles are skipped.
 - Size is per asset: 35% of total holdings for ETH, 30% for SOL, 25% for RAY (30% for any
   other asset), capped at 20% before step 48 while the window is young, and also capped at
   20% whenever equity drawdown is past 1%, so recovery trades risk less before the hard
   guard thresholds bite. While a position is open and the EMA trend stays up, it scales in
-  once by 25% at +2% profit (at most three positions, one per asset, and never more than
-  the BTC balance funds).
+  once by 25% at +2% profit, but only while equity sits within 0.5% of its peak: risk is
+  added only from strength, never while the account is already underwater (at most three
+  positions, one per asset, and never more than the BTC balance funds).
 - After an exit, the asset cools down for 4 steps. After a winning exit, the asset's entry
   bar drops to 70% for the next 32 steps, so a proven trend is re-entered sooner. No new
   entries in the last 12 of the 288 steps.
@@ -45,7 +46,8 @@ Per asset, on its candle close, when flat in that asset, from 17 closes onward:
 Equity drawdown is measured from the bot's own equity peak:
 
 - Past 1%: new entries are capped at 20% of holdings (tiered sizing, see Entries).
-- Past 2%: the momentum bar for entries rises by 80%.
+- Past 1.5%: the momentum bar for entries rises by 80%, so caution starts before the hard
+  guard thresholds below.
 - Past 1.8%: losing positions are sold at once, winners keep a trailing stop capped at 2%,
   and new entries need a breakout with 12-candle momentum above +2%.
 - Past 3.3%: everything is sold, and new entries need a breakout above +3%.
@@ -68,20 +70,23 @@ The bot was backtested with the kit's own ledger engine on the practice window
 (2026-12-01 to 2026-12-04) and on synthetic regime suites (labelled synthetic: correlated
 random-walk, mean-reverting and autocorrelated-trend series calibrated to the practice
 window's volatility, plus high/low-volatility, jump, flat, V-shaped, grind and whipsaw
-variants). Practice window: score 1.0456 (final BTC 1.0639, worst drawdown 1.72%, 5 trades),
+variants). Practice window: score 1.0454 (final BTC 1.0637, worst drawdown 1.72%, 5 trades),
 against 1.0000 for holding and 0.6209 for the kit's candle-momentum baseline.
 
-This version refines the previous submission (practice score 1.0491) in four places: a
-tiered sizing cap (entries held to 20% once equity drawdown passes 1%), a higher trend
-momentum bar (+1.5% over 12 candles, from +1.2%), and a later, smaller scale-in (+2% profit
-adding 25%, from +1.5% adding the full per-asset size). The change was chosen on robustness
-evidence, not on the practice score: candidates were screened on synthetic tuning and
-selection seed sets, and the shipped combination was then required to beat the previous
-version on a fresh 300-seed holdout set that played no part in screening. On that fresh set
-(16 regimes, paired seeds) the worst-regime median score rises from 0.9602 to 0.9615, the
-mean score from 0.9985 to 0.9999, regime medians improve in 15 of 16 regimes, the mean p90
-worst drawdown falls from 2.93% to 2.78%, the maximum drawdown from 5.72% to 5.30%, and the
-share of seeds beating the 1.0 hold score rises from 27.1% to 28.1%. The improvements are
-small and broad rather than concentrated: no regime's median worsens by more than 0.001, and
-the known cost of the previous version — some upside truncation in strong rising regimes —
-is unchanged in character.
+This version refines the previous submission (practice score 1.0456) in three places, all
+aimed at drawdown resilience: the entry-bar tier now bites at 1.5% equity drawdown instead
+of 2%, scale-ins are allowed only while equity is within 0.5% of its peak, and the breakout
+momentum bar rises from +0.5% to +0.8%. The combination was chosen on robustness evidence,
+not on the practice score: single-axis candidates were screened on synthetic tuning seeds
+(1..300), combined and re-checked on selection seeds (2001..2300), and adoption was decided
+only on a fresh holdout (seeds 9001..9300, 16 regimes x 300, paired against the previous
+version) under a fixed gate: worst-regime median and mean both improve, and mean p90
+drawdown does not worsen. On that fresh set the worst-regime median rises from 0.9621 to
+0.9631 (range regime), the mean from 0.9992 to 0.9995, regime medians improve in 13 of 16
+regimes, the mean p90 worst drawdown falls from 2.80% to 2.65%, the maximum drawdown from
+5.39% to 5.07%, and the share of seeds beating the 1.0 hold score is 28.0% against 28.1%.
+Two stronger guard-tightening combinations improved drawdown further on the same set
+(mean p90 2.59%) but lowered the mean and were rejected under the gate. The improvements
+are small and broad rather than concentrated; the known cost — some upside truncation in
+strong rising regimes (crash-recover and V-shaped means dip slightly) — is unchanged in
+character.
